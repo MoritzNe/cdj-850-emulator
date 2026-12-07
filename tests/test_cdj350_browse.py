@@ -400,3 +400,44 @@ def test_sort_change_leaves_replaced_results_alone(p):
     _call(p, m, "browse_unmount_export", 0x55, 3)          # the export closed
     _call(p, m, "c350_ui_utility_select", 3, 5)
     assert _order(m, 4) == [0, 1, 2, 3] and m.u32(_sym(p, "browse_resorted")) == 0
+
+
+def test_track_rows_show_bpm(p):
+    """Every track row gets its rekordbox BPM before the title, from one table filled in the
+    sort's own pass over djdbContent: also tracks of lists the menu cache serves later."""
+    m = _mem(p)
+    _call(p, m, "browse_mount_export", 3)
+    _request(p, m, 0)
+    _results(m, TRACKS)
+    _hook(p, m, RESULTS)
+    assert _calls(m, 5) == 1                               # no extra query for the table
+    _call(p, m, "browse_tick")                             # the 1 ms tick takes the new mount
+
+    def row(rid, title="Title", kind=0x04):
+        _entry(m, rid, title)
+        _call(p, m, "browse_add_item", 0x77, kind, 0x10, CACHE + 0x14)
+        return _arg(m, 1, 3)
+
+    assert _utf16(m, row(12)) == "128 Title"
+    assert _utf16(m, row(13)) == "400 Title"
+    assert _utf16(m, row(99)) == "  1 Title"               # in the export, not in this list
+    assert row(50) == CACHE + 0x14                         # unknown track: stock title
+    assert row(12, kind=0x8001) == CACHE + 0x14            # a header
+    assert m.u32(_sym(p, "browse_bpm_rows")) == 3
+
+    _playing(m, 12)
+    for _ in range(20002):
+        _call(p, m, "browse_tick")
+    assert _utf16(m, row(12)) == "*128 Title"              # played marker first
+
+    _call(p, m, "c350_ui_utility_select", 3, 6)            # LIST BPM -> OFF (after SORT)
+    assert _calls(m, 11) == 1                              # the open list redrawn
+    assert _utf16(m, row(12)) == "*Title"
+    assert row(13) == CACHE + 0x14
+    _call(p, m, "c350_ui_utility_select", 3, 6)            # ... -> ON
+    assert _utf16(m, row(13)) == "400 Title"
+
+    _call(p, m, "browse_unmount_export", 0x55, 3)          # the table goes with the drive
+    _call(p, m, "browse_mount_export", 3)
+    _call(p, m, "browse_tick")
+    assert row(13) == CACHE + 0x14

@@ -287,7 +287,7 @@ static void ld_bar_select(void)
 }
 
 static const c350_ui_utility_item ld_bar_item = {
-    30u, "LOUD BAR", ld_bar_value, ld_bar_select,
+    40u, "LOUD BAR", ld_bar_value, ld_bar_select,
 };
 C350_UI_UTILITY_ITEM(ld_bar_item);
 
@@ -304,6 +304,6 @@ static void ld_page_select(void)
 }
 
 static const c350_ui_utility_item ld_page_item = {
-    31u, "LOUD PAGE", ld_page_value, ld_page_select,
+    41u, "LOUD PAGE", ld_page_value, ld_page_select,
 };
 C350_UI_UTILITY_ITEM(ld_page_item);

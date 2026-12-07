@@ -15,4 +15,9 @@ DISPLAY/UTILITY, turn to `SORT`, push to cycle DEFAULT / BPM / KEY; saved), sinc
 MENU key is DISPLAY; a SORT change also reorders the list you have open; and a `*` appears the next time the list is built, not on the
 open row. See `docs/cdj350.md`, "Browse".
 
+Also on the CDJ-350: every track row in a USB track list shows its rekordbox BPM before the
+title (`128 Title`, `*128 Title` once played; rounded to whole BPM). The BPM of every track of
+the export is read once per mount, in the same pass over the database that the sort already
+makes. UTILITY `LIST BPM ON/OFF` switches it (not saved: on at power-on).
+
     .venv/bin/python mods/patch_update.py --model cdj350 C350MAIN.UPD out.UPD browse

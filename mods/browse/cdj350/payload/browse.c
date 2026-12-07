@@ -75,6 +75,7 @@ volatile u32 browse_marked;             /* evidence: titles prefixed */
 volatile u32 browse_sorted;             /* evidence: sorted USB track lists */
 volatile u32 browse_resorted;           /* evidence: open lists reordered by a SORT change */
 static u32 open_results;                /* the open track list (track list sort, below) */
+static void forget_bpm_table(void);     /* BPM in the track list, below */
 
 /* Pool 0x0C053D94 (read at 0x0C053CAC): the successful export.pdb open
  * loads the sort menu; a new USB export clears the played table. */
@@ -93,6 +94,7 @@ int browse_unmount_export(u32 db, u32 drive)
     if (drive == DB_USB_DRIVE) {
         export_mounted = 0;
         open_results = 0;
+        forget_bpm_table();
     }
     return STOCK_UNMOUNT(db, drive);
 }
@@ -166,15 +168,109 @@ int browse_played(u32 id)
     return slot && slot->id == id && slot->elapsed >= PLAYED_MS;
 }
 
+/* ---- BPM in the track list ----
+ *
+ * Every track row shows its rekordbox BPM before the title ("128 Title",
+ * " 95 Title", "*128 Title" once played). The BPM of every track of the
+ * mounted export is kept in one table, sorted by content ID: built in the
+ * database task the first time a USB track list is finished after a mount
+ * (browse_sort_results), so lists the menu cache serves later find their
+ * tracks too. Freed when the drive closes. UTILITY LIST BPM switches it
+ * (RAM, on at power-on: the flags byte has no free bit). */
+struct id_row;
+static void sort_id_rows(struct id_row *v, u32 n);
+static const struct id_row *find_id(const struct id_row *v, u32 n, u32 id);
+static u32 column_u32(u32 row, u32 column);
+
+static struct id_row *bpm_table;        /* {content id, BPM x100}, by id */
+static u32 bpm_count;
+static volatile u32 bpm_generation;     /* mount_generation it was built for */
+static volatile u8 list_bpm_off;        /* UTILITY LIST BPM OFF */
+volatile u32 browse_bpm_rows;           /* evidence: rows given a BPM */
+
+static void forget_bpm_table(void)
+{
+    STOCK_FREE(bpm_table);
+    bpm_table = 0;
+    bpm_count = 0;
+    bpm_generation = 0;
+}
+
+/* Filled during the sort's own pass over djdbContent (content_values), so
+ * the table costs no extra query: {id, BPM} appended, grown by doubling. */
+static u32 bpm_capacity;
+static u8 bpm_collecting;
+
+static void bpm_collect_begin(u32 hint)
+{
+    forget_bpm_table();
+    bpm_capacity = hint < 256u ? 256u : hint;
+    bpm_table = STOCK_MALLOC(bpm_capacity * 8u);
+    bpm_collecting = bpm_table != 0;
+}
+
+static void bpm_collect(u32 id, u32 bpm)
+{
+    u32 *e;
+
+    if (!bpm_collecting)
+        return;
+    if (bpm_count == bpm_capacity) {
+        u32 *bigger = STOCK_MALLOC(bpm_capacity * 16u), i;
+
+        if (!bigger) {
+            bpm_collecting = 0;
+            forget_bpm_table();
+            return;
+        }
+        for (i = 0; i < bpm_count * 2u; i++)
+            bigger[i] = ((u32 *)bpm_table)[i];
+        STOCK_FREE(bpm_table);
+        bpm_table = (struct id_row *)bigger;
+        bpm_capacity *= 2u;
+    }
+    e = (u32 *)bpm_table + bpm_count * 2u;
+    e[0] = id;
+    e[1] = bpm;
+    bpm_count++;
+}
+
+static void bpm_collect_end(int ok)
+{
+    if (!bpm_collecting)
+        return;
+    bpm_collecting = 0;
+    if (!ok || !bpm_count) {
+        forget_bpm_table();
+        return;
+    }
+    sort_id_rows(bpm_table, bpm_count);
+    bpm_generation = mount_generation;
+}
+
+/* The whole BPM of a track (rounded), 0 if unknown. */
+static u32 track_bpm(u32 id)
+{
+    const u32 *e;
+
+    if (list_bpm_off || !bpm_table || bpm_generation != mount_generation)
+        return 0;
+    e = (const u32 *)find_id(bpm_table, bpm_count, id);
+    if (!e || !e[1] || e[1] == 0xFFFFFFFFu)
+        return 0;
+    return (e[1] + 50u) / 100u;
+}
+
 /* Pool 0x0C02CE98 (read at 0x0C02CDF2): the browse reply adds its header
  * and each item through this routine (r5 item type, r7 the UTF-16 title in
- * the 0x114-byte cache entry). A played track's title gets a '*'. */
+ * the 0x114-byte cache entry). A played track's title gets a '*', and every
+ * track its BPM: "*128 Title". */
 int browse_add_item(u32 reply, u32 type, u32 attr, u32 title)
 {
     static u16 marked_title[TITLE_WORDS];
     const volatile u16 *t = (const volatile u16 *)title;
-    u32 id;
-    int n;
+    u32 id, bpm, played;
+    int n, k;
 
     type &= 0xFFu;
     if (!browse_on || !export_mounted || history_generation != mount_generation ||
@@ -182,15 +278,31 @@ int browse_add_item(u32 reply, u32 type, u32 attr, u32 title)
         !title || (title & 1))
         return STOCK_ADD_ITEM(reply, type, attr, title);
     id = C350_U32(title - CACHE_TITLE_OFF);
-    if (!id || id == 0xFFFFFFFFu || !t[0] || !browse_played(id))
+    if (!id || id == 0xFFFFFFFFu || !t[0])
         return STOCK_ADD_ITEM(reply, type, attr, title);
-    marked_title[0] = '*';
-    for (n = 1; n < TITLE_WORDS - 1 && t[n - 1]; n++)
-        marked_title[n] = t[n - 1];
+    played = (u32)browse_played(id);
+    bpm = track_bpm(id);
+    if (bpm > 999u)
+        bpm = 999u;
+    if (!played && !bpm)
+        return STOCK_ADD_ITEM(reply, type, attr, title);
+    n = 0;
+    if (played)
+        marked_title[n++] = '*';
+    if (bpm) {
+        marked_title[n++] = bpm >= 100u ? (u16)('0' + bpm / 100u) : ' ';
+        marked_title[n++] = bpm >= 10u ? (u16)('0' + bpm / 10u % 10u) : ' ';
+        marked_title[n++] = (u16)('0' + bpm % 10u);
+        marked_title[n++] = ' ';
+        browse_bpm_rows++;
+    }
+    for (k = 0; n < TITLE_WORDS - 1 && t[k]; k++)
+        marked_title[n++] = t[k];
     if (marked_title[n - 1] >= 0xD800 && marked_title[n - 1] <= 0xDBFF)
         n--;
     marked_title[n] = 0;
-    browse_marked++;
+    if (played)
+        browse_marked++;
     return STOCK_ADD_ITEM(reply, type, attr, (u32)marked_title);
 }
 
@@ -300,9 +412,14 @@ static int content_values(u32 selection, const struct id_row *ids, u32 count, u3
     cursor = STOCK_TRACK_QUERY(0, 4, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, selection);
     if (!cursor)
         return 0;
+    if (bpm_generation != mount_generation)
+        bpm_collect_begin(count);
     while ((row = STOCK_CURSOR_NEXT(cursor, &error)) != 0) {
-        const struct id_row *hit = find_id(ids, count, column_u32(row, DB_ID_COL));
+        u32 id = column_u32(row, DB_ID_COL);
+        const struct id_row *hit = find_id(ids, count, id);
 
+        if (bpm_collecting)
+            bpm_collect(id, column_u32(row, DB_BPM_COL));
         if (hit) {
             u32 b = column_u32(row, DB_BPM_COL), k = column_u32(row, DB_KEY_COL);
             const struct id_row *first = hit;
@@ -317,6 +434,7 @@ static int content_values(u32 selection, const struct id_row *ids, u32 count, u3
         }
     }
     STOCK_CURSOR_CLOSE(cursor);
+    bpm_collect_end(1);
     return 1;
 }
 
@@ -479,3 +597,23 @@ static const c350_ui_utility_item br_sort_item = {
     30u, "SORT", br_sort_value, br_sort_select,
 };
 C350_UI_UTILITY_ITEM(br_sort_item);
+
+/* UTILITY: LIST BPM ON / OFF (RAM). Redraws the open list as SORT does. */
+static const char *br_bpm_value(void)
+{
+    if (!browse_on)
+        return 0;
+    return list_bpm_off ? "OFF" : "ON";
+}
+
+static void br_bpm_select(void)
+{
+    list_bpm_off = !list_bpm_off;
+    if (BROWSE_UI_STATE == 4)
+        STOCK_BROWSE_REDRAW();
+}
+
+static const c350_ui_utility_item br_bpm_item = {
+    31u, "LIST BPM", br_bpm_value, br_bpm_select,
+};
+C350_UI_UTILITY_ITEM(br_bpm_item);
