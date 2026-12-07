@@ -29,5 +29,8 @@ LOADER_STARTUP = Startup(
 # These pool words fall in the static boot-critical closure: the USB audio
 # words (flac) and utility_display's word for utility_draw_list (0x0C0666A4,
 # read at 0x0C0665E8 only at UTILITY level 2; quant_loops' shared c350_ui
-# list). The validator requires the stock branches of their service-mode gates.
-GATED_BOOT_POOLS = frozenset((0x0C055BA4, 0x0C055634, 0x0C055644, 0x0C0B32D0, 0x0C0666A4))
+# list), and loudness' words for anlz_open (0x0C00262C, read in the beat grid's
+# page-in) and the display task's word for the indicator packer (0x0C0654F4). The validator
+# requires the stock branches of their service-mode gates.
+GATED_BOOT_POOLS = frozenset((0x0C055BA4, 0x0C055634, 0x0C055644, 0x0C0B32D0, 0x0C0666A4,
+                              0x0C00262C, 0x0C0654F4))
