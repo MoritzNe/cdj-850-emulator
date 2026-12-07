@@ -9,9 +9,9 @@
  *      than the track's middle level, dark where it is quieter. The segment
  *      under the playhead blinks.
  *   C  INFO page 2 (stock: the phase meter, which MAIN sends no text for)
- *      shows both text rows as a 13-column, 9-level graph of the next few
- *      seconds: 2 columns behind the playhead, the playhead column (blinks)
- *      and 10 ahead, one rekordbox PWAV column each (1/400 of the track).
+ *      shows both text rows as a 16-column, 9-level graph of the next few
+ *      seconds: 3 columns behind the playhead, the playhead column (blinks)
+ *      and 12 ahead, one rekordbox PWAV column each (1/400 of the track).
  *
  * Data. MAIN 1.14 opens the loaded track's ANLZxxxx.DAT for the beat grid
  * (beat_grid_ctx 0x0C9B8F34: +4 track, +8 open file) with anlz_open
@@ -55,9 +55,9 @@ volatile u32 loudness_on = 1;
 #define LD_INFO_LAMP        (C350_U8(0x0C9B818C) & 0x80u)
 
 #define LD_SEGS             30u
-#define LD_COLS             13u                        /* visible characters of a row */
-#define LD_COL0             3u                         /* first visible wire byte (as the title row) */
-#define LD_BEHIND           2u                         /* page C columns before the playhead */
+#define LD_COLS             16u                        /* every cell of a row (NO DISC is centred on 16) */
+#define LD_COL0             0u                         /* first wire byte: stock keeps 0..2 for the browse cursor */
+#define LD_BEHIND           3u                         /* page C columns before the playhead */
 
 /* ---- settings ---- */
 /* Settings record +0x17 bit 0x02 was DRIFT FIX of builds before block loops,
@@ -242,8 +242,6 @@ static void ld_draw_page(void)
     u32 at = ld_position(400u), k, col, lvl;
     u8 top, bottom;
 
-    for (k = 0; k < LD_COL0; k++)
-        row1[k] = row2[k] = ' ';
     for (k = 0; k < LD_COLS; k++) {
         col = at + k;
         if (col < LD_BEHIND || col - LD_BEHIND >= 400u) {

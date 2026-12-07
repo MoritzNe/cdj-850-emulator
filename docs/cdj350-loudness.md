@@ -13,8 +13,8 @@ it is quieter, so breakdowns show as gaps. The segment under the playhead
 blinks. The time digits still show the position.
 
 **C: INFO page 2 as a look-ahead graph (detail).** Both text rows form a
-13-column graph with 9 levels (`_ - = #` in each row, stacked): 2 columns
-behind the playhead, the playhead column (blinks) and 10 ahead. One column is
+16-column graph with 9 levels, across every cell of both rows (`_ - = #` in each row, stacked): 3 columns
+behind the playhead, the playhead column (blinks) and 12 ahead. One column is
 one rekordbox PWAV column, 1/400 of the track. This page replaces the stock
 beat display (phase meter) while the mod's page is switched on.
 

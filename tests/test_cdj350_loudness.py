@@ -171,8 +171,9 @@ def test_live_page_graph_and_utility(tmp_path):
             proc.terminate()
             proc.wait(timeout=10)
     rows = _text_rows(log_path)
-    graphs = [(r1, r2) for r1, r2 in rows
-              if set(r1 + r2) <= GRAPH and r2[3:].strip() and r2[:3] == "   "]
+    graphs = [(r1, r2) for r1, r2 in rows if set(r1 + r2) <= GRAPH and r2.strip()]
+    # the graph uses every cell: the first three (stock: browse cursor) too
+    assert any(r2[:3].strip() for _, r2 in graphs), graphs[-5:]
     assert len({g for g in graphs}) >= 5, rows[-20:]          # the graph moves
     seen = [r2.strip() for _, r2 in rows]
     for want in ("LOUD BAR   ON", "LOUD BAR  OFF", "LOUD PAGE  ON", "LOUD PAGE OFF"):
