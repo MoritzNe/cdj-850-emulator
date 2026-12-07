@@ -15,6 +15,10 @@ word redirects, no cave bytes. docs/cdj350-loudness.md.
   other views at 0x0C069F78) and before the ~20 ms wait: rewrites the bar
   (staging 0x0C9B8188..0x0C9B818B) as the loudness map and, on INFO page 2,
   the text slot (0x0C9B85CC) as the look-ahead graph; then the packer.
+* loudness_meter: pool 0x0C05FCB4 (the phase meter writer 0x0C0675CC), read
+  only at 0x0C05FC74: the meter is glyphs in the spare bytes of the other
+  panel pages, drawn by the panel over the text rows; skipped while the graph
+  owns INFO page 2, so the panel shows the rows.
 * loudness_utility_scroll / _select / _draw: the shared UTILITY list of
   payload/common/c350_ui.c (as quant_loops and browse): items LOUD BAR
   (ON/OFF, saved in the settings record +0x17 bit 0x02) and LOUD PAGE
@@ -45,6 +49,11 @@ MODS = {
         'loudness: playing-address bar as a loudness map, INFO page 2 as a look-ahead graph',
         [0xBFA2, 0x0009, 0xD34C, 0x434B, 0xE200, 0xE414, 0x4E0B], 2,
         INDICATOR_PACK, 'loudness_display'),
+    # 0x0C05FC70: bsr 0x0C05F4A0; add #1,r4; mov.l @(0x0C05FCB4),r3; jsr/n @r3; mov.l @(0x0C05FCB8),r3; jsr/n @r3; mov.l @(page mode),r7
+    'loudness_meter': _redirect(
+        'loudness: no stock phase meter glyphs while the graph shows on INFO page 2',
+        [0xBC16, 0x7401, 0xD30F, 0x434B, 0xD30F, 0x434B, 0xD707], 2,
+        0x0C0675CC, 'loudness_meter'),
     # 0x0C0C8EF6: mov.b @(0x18,r15),r4; mov.b @(0x1c,r15),r5; mov.l @(0x0C0C902C),r3; jsr/n @r3 (level 2 rotary)
     'loudness_utility_scroll': _redirect(
         'loudness: UTILITY list continues after Ver (shared c350_ui items)',

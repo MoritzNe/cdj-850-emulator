@@ -12,6 +12,7 @@ map and INFO page 2 as a look-ahead graph, from the rekordbox PWAV/PWV2.
   playhead, and UTILITY lists LOUD BAR and LOUD PAGE and switches them.
 """
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -34,13 +35,17 @@ MAIN = next((p for p in (EXTRACT / "c350_main_unpacked.bin", EXTRACT / "main_unp
 FLASH = EXTRACT / "flash_cdj350.bin"
 BASE = 0x0C000000
 
-MODS = ["loudness_anlz", "loudness_display",
+MODS = ["loudness_anlz", "loudness_display", "loudness_meter",
         "loudness_utility_scroll", "loudness_utility_select", "loudness_utility_draw"]
 # (pool word, stock target, its readers)
 POOLS = [
     (0x0C00262C, 0x0C000EEC, [0x0C002450]),   # anlz_open, in the grid page-in
     (0x0C0654F4, 0x0C069058, [0x0C0653C0]),   # indicator packer, display task loop
+    (0x0C05FCB4, 0x0C0675CC, [0x0C05FC74]),   # phase meter writer, INFO page code
 ]
+# the phase meter's glyphs (0x0C140368, 6 bytes each, 5 of them sent): on a real
+# deck the panel draws them over the text rows, so none may go out under the graph
+METER_GLYPHS = 0x0C140368
 BAR_TABLE = 0x0C13F13A
 TAG_TABLE = 0x0C1397E4
 
@@ -150,7 +155,8 @@ def test_live_page_graph_and_utility(tmp_path):
     flash = tmp_path / "flash.bin"
     flash.write_bytes(patch_main.patch_flash(FLASH.read_bytes(), patch_main.with_loader(MODS, "cdj350"), "cdj350"))
     log_path = tmp_path / "qemu.log"
-    env = dict(os.environ, CDJ_ATA="1", CDJ850_PANEL_SCRIPT=(
+    capture = tmp_path / "panel.cap"
+    env = dict(os.environ, CDJ_ATA="1", CDJ850_SCIF1_CAPTURE=str(capture), CDJ850_PANEL_SCRIPT=(
         "8000:usb:1500,11000:rot+2,13000:push,16000:push,20000:rot+2,"
         "40000:utility:1300,43000:rot+5,45000:push,47000:rot+1,49000:push,51000:utility:300"))
     cmd = [_qemu(), "-M", "cdj350", "-display", "none", "-monitor", "none", "-serial", "none",
@@ -175,6 +181,26 @@ def test_live_page_graph_and_utility(tmp_path):
     # the graph uses every cell: the first three (stock: browse cursor) too
     assert any(r2[:3].strip() for _, r2 in graphs), graphs[-5:]
     assert len({g for g in graphs}) >= 5, rows[-20:]          # the graph moves
+    # no phase meter glyph in any panel frame (stock sends them from the
+    # moment page 2 shows; the panel would draw them over the graph)
+    img = MAIN.read_bytes()
+    glyphs = {img[METER_GLYPHS - BASE + 6 * i:METER_GLYPHS - BASE + 6 * i + 5] for i in range(1, 16)}
+    glyphs = {g for g in glyphs if any(g)}
+    shown = [int(m) for m in re.findall(r"text \[[ _=#-]*\] \[[ _=#-]*[_=#-][ _=#-]*\] \((\d+) ms\)",
+                                        log_path.read_text(errors="replace"))]
+    assert shown
+    def frames_in(a_ms, b_ms):
+        out = []
+        for line in capture.read_text().splitlines():
+            for f in line.split()[5:] if line.startswith("T ") else ():
+                t, h = f.split(":")
+                if a_ms * 1e6 <= int(t) < b_ms * 1e6:
+                    out.append(bytes.fromhex(h))
+        return out
+    before = frames_in(shown[0] - 4000, shown[0] - 200)          # page 0: no meter
+    under = frames_in(shown[0] + 500, shown[0] + 5000)           # the graph, before UTILITY
+    new = {g for g in glyphs if any(g in f for f in under) and not any(g in f for f in before)}
+    assert before and under and not new, sorted(g.hex() for g in new)
     seen = [r2.strip() for _, r2 in rows]
     for want in ("LOUD BAR   ON", "LOUD BAR  OFF", "LOUD PAGE  ON", "LOUD PAGE OFF"):
         assert want in seen, seen

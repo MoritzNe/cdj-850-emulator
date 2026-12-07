@@ -37,6 +37,7 @@
 #include "c350_ui.h"
 
 volatile u32 loudness_on = 1;
+volatile u32 loudness_meter_skips;      /* evidence: stock meter passes skipped */
 
 /* ---- firmware ---- */
 #define LD_GRID_CTX         0x0C9B8F34u
@@ -47,12 +48,15 @@ volatile u32 loudness_on = 1;
 #define ld_fread            C350_FN(0x0C0F8A98, int, (void *dst, int size, int count, u32 file))
 #define ld_fseek            C350_FN(0x0C0F8BD4, int, (u32 file, int offset, int whence))
 #define ld_stock_pack       C350_FN(0x0C069058, void, (void))  /* indicator packer */
+#define ld_stock_meter      C350_FN(0x0C0675CC, void, (void))  /* phase meter glyphs (INFO page 2) */
 
 #define LD_BAR_TABLE        0x0C13F13Au                /* 31 x 4 bytes: fill patterns 0..30 */
 #define LD_BAR              ((volatile u8 *)0x0C9B8188) /* staging +0x18..+0x1B */
 #define LD_TEXT_SLOT        ((volatile u8 *)0x0C9B85CC) /* 2 rows of 16 wire bytes */
 #define LD_METER_PAGE       C350_U8(0x0C9B8ABF)        /* 1 while INFO page 2 (phase meter) shows */
 #define LD_INFO_LAMP        (C350_U8(0x0C9B818C) & 0x80u)
+#define LD_INFO_MODE        C350_U8(0x0CD48BE1)        /* 0: the INFO pages (as 0x0C060D7C tests) */
+#define LD_INFO_PAGE        C350_U8(0x0CD48BE2)        /* 0 artist, 1 album, 2 phase meter */
 
 #define LD_SEGS             30u
 #define LD_COLS             16u                        /* every cell of a row (NO DISC is centred on 16) */
@@ -259,6 +263,40 @@ static void ld_draw_page(void)
     loudness_page_draws++;
 }
 
+/* INFO page 2 belongs to the graph: LOUD PAGE on, a PWAV for the loaded
+ * track, the INFO view on page 2 (0x0CD48BE1 0, 0x0CD48BE2 2, as 0x0C060D7C
+ * tests before it sets the meter flag). */
+static int ld_page_claimed(void)
+{
+    return loudness_on && !ld_page_off && ld_ready() && (ld_have & 2u) &&
+           LD_INFO_MODE == 0u && LD_INFO_PAGE == 2u;
+}
+
+/* ... and page 2 shows now: the meter flag (cleared when another screen,
+ * such as UTILITY, takes the rows) and the INFO lamp in the staging. Not
+ * tested for the meter writer: the page code runs it before it sets the
+ * lamp, and the writer itself runs only while the flag is set. */
+static int ld_page_shown(void)
+{
+    return ld_page_claimed() && LD_METER_PAGE == 1u && LD_INFO_LAMP;
+}
+
+/* Pool 0x0C05FCB4 (read at 0x0C05FC74): the phase meter writer 0x0C0675CC
+ * (runs only while the meter flag 0x0C9B8ABF is 1). The stock meter is not
+ * text: it puts its glyphs into the spare bytes of the other panel pages,
+ * and the panel draws them over the two text rows (which keep the title),
+ * so a graph written as text never shows on a real deck while it runs.
+ * Skipped while the graph owns page 2: the panel pages stay as on pages 0
+ * and 1 and the panel shows the rows. The emulator draws only the rows. */
+void loudness_meter(void)
+{
+    if (ld_page_claimed()) {
+        loudness_meter_skips++;
+        return;
+    }
+    ld_stock_meter();
+}
+
 /* Pool 0x0C0654F4 (read at 0x0C0653C0 in the display task's loop): the
  * loudness bar and page over the stock ones, then the stock packer. */
 void loudness_display(void)
@@ -267,7 +305,7 @@ void loudness_display(void)
     if (ld_ready()) {
         if (!c350_ui_flag(LD_FLAG_BAR_OFF))
             ld_draw_bar();
-        if (!ld_page_off && (ld_have & 2u) && LD_METER_PAGE == 1u && LD_INFO_LAMP)
+        if (ld_page_shown())
             ld_draw_page();
     }
     ld_stock_pack();

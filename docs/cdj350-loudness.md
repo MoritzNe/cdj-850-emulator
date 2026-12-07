@@ -30,11 +30,24 @@ rekordbox) the display is stock.
 |---|---|---|---|
 | `loudness_anlz` | 0x0C00262C | anlz_open 0x0C000EEC | after MAIN opens `ANLZxxxx.DAT` for the beat grid, finds PWAV (400 × 5 bit) and PWV2 (100 × 4 bit) with the stock tag finder, reads them (520 bytes), seeks back to 0 |
 | `loudness_display` | 0x0C0654F4 | indicator packer 0x0C069058 | before each pack (~every 20 ms) rewrites the bar staging bytes 0x0C9B8188..8B (keeping the two non-segment bits) and, on page 2, the text slot rows |
+| `loudness_meter` | 0x0C05FCB4 | phase meter writer 0x0C0675CC | skipped while the graph owns INFO page 2 (see below) |
 | `loudness_utility_*` | shared `c350_ui` list | — | the two UTILITY items |
 
 Both pool words are in the boot-critical closure, so they are listed in
 `GATED_BOOT_POOLS` in `mods/players/cdj350.py`. The level threshold for B is
 the median of the track's PWAV heights. Integer-only code, no FPU.
+
+**The stock beat display is not text.** On page 2 MAIN leaves the two text
+rows as they were (the title) and sets the meter flag 0x0C9B8ABF; the writer
+0x0C0675CC then puts glyphs from the table at 0x0C140368 into the spare bytes
+of the other panel pages, and the panel draws them over the rows. The first
+build wrote the graph into the rows only: correct in the emulator, which draws
+just the rows, but covered by the 4-beat meter on a real deck (seen on the
+first flashed deck, 2026-12-08). `loudness_meter` skips that writer while the
+graph owns page 2, so the panel pages carry what pages 0 and 1 carry (plus
+the stock page-2 indicator pattern, all zero) and the panel shows the rows.
+The live test records the panel frames and fails if a meter glyph appears
+under the graph.
 
 The emulator's VFD renderer had no glyphs for `=`, `#` and `|`; they were
 added as standard 5×7 shapes. They are plain ASCII, so the real panel font
