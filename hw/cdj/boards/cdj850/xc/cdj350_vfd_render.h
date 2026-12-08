@@ -32,22 +32,22 @@ static inline uint32_t cdj350_fl_light(bool on)
     return on ? CDJ350_FL_WHITE : CDJ350_FL_OFF;
 }
 
-static inline void cdj350_fl_text(FlCanvas *canvas, const char rows[2][17])
+/* The two text rows exactly as the panel lights them: 13 cells of 5x7 dots
+ * per row, starting right of the INFO/BROWSE lamps (photos of a real deck). */
+static inline void cdj350_fl_cells(FlCanvas *canvas, const Cdj350Display *s)
 {
     for (unsigned r = 0; r < 2; r++) {
-        for (unsigned col = 0; col < 16; col++) {
-            unsigned char ch = rows[r][col] ? rows[r][col] : ' ';
+        for (unsigned col = 0; col < CDJ350_CELLS; col++) {
+            const uint8_t *b = s->cells[r][col];
+            uint64_t v = (uint64_t)b[0] | (uint64_t)b[1] << 8 |
+                         (uint64_t)b[2] << 16 | (uint64_t)b[3] << 24 |
+                         (uint64_t)b[4] << 32;
 
             for (int y = 0; y < 7; y++) {
-                uint8_t bits = fl_glyph(ch, y);
-                if (ch == '<' || ch == '>') {
-                    int bit = y < 4 ? y : 6 - y;
-                    bits = 1u << (ch == '>' ? 4 - bit : bit);
-                }
                 for (int x = 0; x < 5; x++) {
-                    fl_rect(canvas, 213 + col * 45 + x * 7,
+                    fl_rect(canvas, 213 + col * 48 + x * 7,
                             222 + r * 65 + y * 7, 5, 5,
-                            cdj350_fl_light(bits & (16u >> x)));
+                            cdj350_fl_light(v >> ((6 - y) * 5 + (4 - x)) & 1));
                 }
             }
         }
@@ -165,7 +165,7 @@ static inline void cdj350_fl_render(FlCanvas *canvas, const Cdj350Display *s)
 
     cdj350_fl_playing(canvas, status);
     cdj350_fl_tempo(canvas, tempo, bpm, status[1]);
-    cdj350_fl_text(canvas, s->rows);
+    cdj350_fl_cells(canvas, s);
 }
 
 #endif

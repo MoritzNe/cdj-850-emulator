@@ -42,6 +42,23 @@ static void feed_page(Cdj350Display *s, unsigned page, const uint8_t data[6])
     assert(!memcmp(s->segments[page - 1], data, 6));
 }
 
+/* Send a whole page: frame 1 bytes 1..15 as given, frame 2 keeps the
+ * page's current segment bytes. */
+static void feed_cells(Cdj350Display *s, unsigned page, const uint8_t f1[15])
+{
+    uint8_t tx[2][16] = {{(page << 4) | 1}, {(page << 4) | 2}};
+
+    memcpy(&tx[1][6], s->segments[page - 1], 6);
+    memcpy(&tx[0][1], f1, 15);
+    for (unsigned i = 0; i < 16; i++) {
+        tx[1][12] += tx[0][i];
+    }
+    for (unsigned i = 0; i < 12; i++) {
+        tx[1][12] += tx[1][i];
+    }
+    cdj350_display_feed(s, tx);
+}
+
 int main(void)
 {
     assert(!strcmp(cdj350_fl_range_label(0x5b), "\xb1" "10"));
@@ -87,8 +104,7 @@ int main(void)
     assert(pixel(787, 166) == CDJ350_FL_WHITE);   /* BPM decimal */
     assert(pixel(875, 42) == CDJ350_FL_RED);      /* range frame */
     assert(pixel(45, 145) == CDJ350_FL_WHITE);    /* auto cue */
-    assert(pixel(220, 222) == CDJ350_FL_WHITE);   /* row 1, A */
-    assert(pixel(213, 287) == CDJ350_FL_WHITE);   /* row 2, > */
+    assert(pixel(220, 222) == CDJ350_FL_OFF);     /* ASCII rows are not drawn */
 
     assert(pixel(45, 216) == CDJ350_FL_OFF);    /* INFO dark before page 5 changes */
     assert(pixel(610, 74) == CDJ350_FL_OFF);    /* LOCK dark before page 4 changes */
@@ -105,6 +121,21 @@ int main(void)
     assert(pixel(45, 216) == CDJ350_FL_OFF);    /* INFO clears in BROWSE */
     assert(pixel(45, 281) == CDJ350_FL_WHITE);
     assert(pixel(610, 74) == CDJ350_FL_OFF);    /* LOCK can blink off */
+
+    /* The panel lights MAIN's 5x7 cells, in the packer's order (0x0C069058):
+     * page 1 frame 1 carries row 1 cell 0, row 2 cell 0, row 1 cell 1;
+     * page 2 frame 1 starts with row 2 cell 2. */
+    feed_cells(&state, 1, (const uint8_t[15]){0xff, 0xff, 0xff, 0xff, 0x07,
+                                              0, 0, 0, 0, 0x04});
+    feed_cells(&state, 2, (const uint8_t[15]){0x01});
+    cdj350_fl_render(&canvas, &state);
+    assert(!memcmp(state.cells[0][0], "\xff\xff\xff\xff\x07", 5));
+    assert(pixel(213, 222) == CDJ350_FL_WHITE);         /* row 1 cell 0, top left */
+    assert(pixel(213 + 28, 222 + 42) == CDJ350_FL_WHITE); /* ... bottom right */
+    assert(pixel(213, 287) == CDJ350_FL_WHITE);         /* row 2 cell 0, top left */
+    assert(pixel(220, 287) == CDJ350_FL_OFF);
+    assert(pixel(213 + 48, 222) == CDJ350_FL_OFF);      /* row 1 cell 1 stays dark */
+    assert(pixel(213 + 96 + 28, 287 + 42) == CDJ350_FL_WHITE); /* row 2 cell 2 */
 
     cdj350_fl_render(&canvas, &(Cdj350Display){0});
     assert(pixel(219, 70) == CDJ350_FL_OFF);

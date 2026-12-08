@@ -94,8 +94,8 @@ static const VMStateDescription vmstate_cdj850_vfd = {
 
 static const VMStateDescription vmstate_cdj350_vfd = {
     .name = "cdj350-vfd",
-    .version_id = 1,
-    .minimum_version_id = 1,
+    .version_id = 2,
+    .minimum_version_id = 2,
     .post_load = vfd_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_BUFFER_UNSAFE(display350, typeof(vfd), 0, sizeof(vfd.display350)),
