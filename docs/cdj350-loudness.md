@@ -81,6 +81,20 @@ percentile in the track (`SPLIT_HZ` sets the split). Layout, big-endian
 | 16 | beats n, 0 |
 | 24 | n × u32 beat start (ms), n × u8 beat in bar, 4n × u8 low-end level, 4n × u8 high-end level, padding to 4 |
 
+The beat starts are rekordbox's grid unless it drifts against the kick. An
+estimated grid (a stick made without rekordbox, or an analysis a fraction of
+a BPM off) puts the kick half a 16th into the next column within a few
+minutes. When the grid has one steady tempo, the exporter fits tempo (the
+grid's +-3 %) and phase to the low-end onsets (below 200 Hz: energy in 2 ms
+steps smoothed over 20 ms, rises on a log scale) and stores the fitted beats,
+numbered in bars from the grid's first downbeat, if they line the onsets up
+at least 1.5 times better (onsets within 10 ms count, for grid and fit
+alike) and the track has a clear pulse. A grid with tempo changes, or a track
+without a clear kick, keeps the grid; `--keep-grid` always does. rekordbox's
+PQTZ is not changed, so the deck's BPM and quantize still follow rekordbox.
+On the two demo tracks the kick sits 2-5 ms from the stored beats over the
+whole track, against up to 53 ms on the estimated grid.
+
 The tag goes last and the PMAI file length is updated; players skip tags they
 do not know. A new rekordbox export rewrites the `.DAT`s, so run it again
 after exporting; `--remove` takes the tags out.
@@ -106,7 +120,9 @@ composition with every other CDJ-350 mod, and a live emulator run (needs
 `extract/teststick.img` or `extract/usbmedia3.img` with rekordbox analysis)
 that checks the page graph moves with the playhead and the UTILITY switches.
 `tests/test_band_export.py` builds a `.DAT` and a kick-and-hat track and
-checks the HBND layout, the low and high levels, re-runs and `--remove`.
+checks the HBND layout, the low and high levels, re-runs, `--remove`, and
+that a grid 1 BPM off is replaced by beats on the kick (and kept with
+`--keep-grid`).
 `tests/test_cdj350_display.py` checks the cell decoding and drawing.
 
 ## Open
