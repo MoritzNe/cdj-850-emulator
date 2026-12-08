@@ -31,11 +31,11 @@
  *
  * Bands. When the .DAT also carries an HBND tag (added by
  * scripts/media/band_export.py, not by rekordbox), page C shows it instead:
- * per 16th note of rekordbox's beat grid, which of 7 frequency bands carry
- * content and the volume. One cell per beat (2 behind, the current beat, 10
- * ahead); dot columns 0..3 are its 16th notes, the top row lights a dot per
- * band (lowest band at the bottom), the bottom row a volume bar of 0..7
- * dots. Column 4 ticks top and bottom on the last beat of a bar. The tag is
+ * per 16th note of rekordbox's beat grid, the level of the low end (kick,
+ * bass) and of the high end, 0..7 each. One cell per beat (2 behind, the
+ * current beat, 10 ahead); dot columns 0..3 are its 16th notes, the top row
+ * a bar of the high end, the bottom row a bar of the low end. Column 4 ticks
+ * top and bottom on the last beat of a bar. The tag is
  * read with the same stock tag search into LD_BND, a buffer in the unused
  * part of the payload region.
  *
@@ -82,18 +82,19 @@ volatile u32 loudness_meter_skips;      /* evidence: stock meter passes skipped 
 #define LD_CELLS_ROW1       ((volatile u8 *)0x0C9B89F4)
 #define LD_CELLS_ROW2       ((volatile u8 *)0x0C9B8A48)
 
-/* HBND body (band_export.py): n u32 beat starts (ms), n u8 beat in bar,
- * 4n u8 band bits, 4n u8 volumes. In the reserved region past the payload
+/* HBND body (band_export.py, version 2): n u32 beat starts (ms), n u8 beat
+ * in bar, 4n u8 low-end levels, 4n u8 high-end levels (0..7). In the reserved region past the payload
  * (c850loader REGION 0x0DE00000..0x0DF70000; the payload is far below). */
 #define LD_BND              0x0DF60000u
 #define LD_BND_SIZE         0xFFF0u
 #define LD_BND_MAX_BEATS    5000u                      /* 13 bytes a beat: fits LD_BND_SIZE */
 #define LD_BND_STEPS        4u
-#define LD_BND_BANDS        7u
+#define LD_BND_VERSION      2u
+#define LD_BND_BANDS        2u                         /* low end, high end */
 #define LD_BND_BEAT_MS(i)   (((const volatile u32 *)LD_BND)[i])
 #define LD_BND_BAR(i)       (((const volatile u8 *)LD_BND)[4u * ld_bnd_beats + (i)])
-#define LD_BND_BITS(i)      (((const volatile u8 *)LD_BND)[5u * ld_bnd_beats + (i)])
-#define LD_BND_VOL(i)       (((const volatile u8 *)LD_BND)[9u * ld_bnd_beats + (i)])
+#define LD_BND_LOW(i)       (((const volatile u8 *)LD_BND)[5u * ld_bnd_beats + (i)])
+#define LD_BND_HIGH(i)      (((const volatile u8 *)LD_BND)[9u * ld_bnd_beats + (i)])
 
 /* ---- settings ---- */
 /* Settings record +0x17 bit 0x02 was DRIFT FIX of builds before block loops,
@@ -233,7 +234,7 @@ static int ld_read_bands(u32 file)
     ld_bnd_beats = 0;
     if (!ld_find_own_tag(file, "HBND"))
         return 0;
-    if (ld_fread(head, 1, 12, file) != 12 || head[0] != 1u ||
+    if (ld_fread(head, 1, 12, file) != 12 || head[0] != LD_BND_VERSION ||
         head[1] != LD_BND_STEPS || head[2] != LD_BND_BANDS)
         return 0;
     n = be32(head + 4);
@@ -392,7 +393,8 @@ static int ld_bnd_now(u32 *step)
     return b;
 }
 
-/* The band page: cell k shows beat now - LD_BEHIND + k. */
+/* The band page: cell k shows beat now - LD_BEHIND + k; per 16th note a bar
+ * of the high end in the top row and of the low end in the bottom row. */
 static void ld_draw_bands(void)
 {
     volatile u8 *row2 = LD_TEXT_SLOT + 16;
@@ -401,24 +403,25 @@ static void ld_draw_bands(void)
 
     for (k = 0; k < LD_COLS; k++) {
         int beat = now - (int)LD_BEHIND + (int)k;
-        u32 tlo = 0, thi = 0, blo = 0, bhi = 0, vmax = 0;
+        u32 tlo = 0, thi = 0, blo = 0, bhi = 0, lmax = 0;
 
         if (beat >= 0 && (u32)beat < ld_bnd_beats) {
             for (c = 0; c < LD_BND_STEPS; c++) {
-                u32 i = (u32)beat * LD_BND_STEPS + c, bits = LD_BND_BITS(i);
-                u32 vol = LD_BND_VOL(i);
+                u32 i = (u32)beat * LD_BND_STEPS + c;
+                u32 low = LD_BND_LOW(i), high = LD_BND_HIGH(i);
 
                 if (k == LD_BEHIND && c == step && ld_blink_off())
                     continue;
-                for (j = 0; j < LD_BND_BANDS; j++)
-                    if (bits & (1u << j))
-                        ld_dot(&tlo, &thi, j, c);
-                if (vol > 7u)
-                    vol = 7u;
-                for (j = 0; j < vol; j++)
+                if (low > 7u)
+                    low = 7u;
+                if (high > 7u)
+                    high = 7u;
+                for (j = 0; j < high; j++)
+                    ld_dot(&tlo, &thi, j, c);
+                for (j = 0; j < low; j++)
                     ld_dot(&blo, &bhi, j, c);
-                if (vol > vmax)
-                    vmax = vol;
+                if (low > lmax)
+                    lmax = low;
             }
             if ((u32)beat + 1u < ld_bnd_beats && LD_BND_BAR((u32)beat + 1u) == 1u) {
                 ld_dot(&tlo, &thi, 6u, 4u);     /* bar line: top of the top row */
@@ -428,7 +431,7 @@ static void ld_draw_bands(void)
         ld_cell_bits(LD_CELLS_ROW1 + 6u * k, tlo, thi);
         ld_cell_bits(LD_CELLS_ROW2 + 6u * k, blo, bhi);
         LD_TEXT_SLOT[LD_COL0 + k] = ' ';
-        row2[LD_COL0 + k] = (u8)ld_steps[(vmax + 1u) / 2u];
+        row2[LD_COL0 + k] = (u8)ld_steps[(lmax + 1u) / 2u];
     }
     loudness_page_draws++;
 }

@@ -62,19 +62,18 @@ def test_hbnd_layout_bands_and_remove(tmp_path):
     assert [t[0] for t in band_export.tags(data)] == [b'PPTH', b'PQTZ', b'HBND']
     name, off, head, length = list(band_export.tags(data))[-1]
     assert (head, off + length) == (24, len(data)) and length % 4 == 0
-    assert tuple(data[off + 12:off + 16]) == (1, 4, 7, 0)
+    assert tuple(data[off + 12:off + 16]) == (2, 4, 2, 0)
     n = struct.unpack('>I', data[off + 16:off + 20])[0]
     assert n == BEATS
     body = data[off + 24:]
     assert [struct.unpack('>I', body[4 * i:4 * i + 4])[0] for i in range(n)] == [500 * i for i in range(n)]
     assert list(body[4 * n:5 * n]) == [i % 4 + 1 for i in range(n)]
-    bits = body[5 * n:9 * n]
-    vol = body[9 * n:13 * n]
+    low = body[5 * n:9 * n]
+    high = body[9 * n:13 * n]
     for b in range(1, n - 1):
-        kick, hat = bits[4 * b], bits[4 * b + 2]
-        assert kick & 0b11 and not kick & 0b1100000, (b, bin(kick))  # sub/bass, no highs
-        assert hat & 0b1100000 and not hat & 0b11, (b, bin(hat))     # highs, no lows
-        assert vol[4 * b] == 7 and 0 < vol[4 * b + 2] < 7
+        kick, hat = 4 * b, 4 * b + 2
+        assert low[kick] == 7 and low[hat] == 0, (b, list(low[kick:kick + 4]))   # the kick is low end
+        assert high[hat] == 7 and high[kick] < 7, (b, list(high[kick:kick + 4]))  # the hat is high end
     # Running again replaces the tag; --remove gives the file back.
     subprocess.run(run, check=True, capture_output=True)
     assert dat_path.read_bytes() == data

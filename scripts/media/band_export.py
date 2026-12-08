@@ -4,10 +4,10 @@
 
 For every track rekordbox exported (each PIONEER/USBANLZ/.../ANLZ0000.DAT), this
 decodes the audio file the .DAT names (its PPTH tag) with ffmpeg and appends an
-HBND tag to the .DAT: per 16th note of rekordbox's own beat grid (PQTZ), which of
-7 frequency bands carry content (one bit each, bit 0 the lowest) and the volume
-(0..7). The deck's INFO page 2 then shows the bands over the volume, one cell per
-beat (docs/cdj350-loudness.md). Players skip tags they do not know, and the
+HBND tag to the .DAT: per 16th note of rekordbox's own beat grid (PQTZ), the
+level of the low end (below SPLIT_HZ) and of the rest, 0..7 each. The deck's
+INFO page 2 then shows the high end in the top row and the low end in the bottom
+row, one cell per beat (docs/cdj350-loudness.md). Players skip tags they do not know, and the
 .DAT's PMAI length is updated. Run it again after every rekordbox export (a new
 export rewrites the .DAT files); `--remove` takes the tags out again.
 
@@ -17,13 +17,13 @@ HBND layout (big-endian, like the rest of the file):
   0   'HBND'
   4   u32 header length (24)
   8   u32 tag length (header + body)
-  12  u8 version (1), u8 steps per beat (4), u8 bands (7), u8 0
+  12  u8 version (2), u8 steps per beat (4), u8 bands (2), u8 0
   16  u32 beats (n)
   20  u32 0
   24  n x u32   beat start, ms (from PQTZ)
       n x u8    beat in bar (1..4, from PQTZ)
-      n*4 x u8  band bits per 16th note
-      n*4 x u8  volume per 16th note, 0..7
+      n*4 x u8  low-end level per 16th note, 0..7
+      n*4 x u8  high-end level per 16th note, 0..7
       zero padding to a multiple of 4
 Requires numpy and ffmpeg.
 """
@@ -36,16 +36,15 @@ import sys
 import numpy as np
 
 TAG = b'HBND'
-VERSION = 1
+VERSION = 2
 STEPS = 4
 RATE = 44100
-# Band edges in Hz: sub, bass, low mid, mid, high mid, presence, air.
-EDGES = (20, 60, 150, 400, 1000, 2500, 6000, 16000)
+SPLIT_HZ = 200            # low end: kick and bass; high end: everything above
+EDGES = (20, SPLIT_HZ, 16000)
 BANDS = len(EDGES) - 1
 MAX_BEATS = 5000          # the deck's buffer (payload/loudness.c LD_BND_MAX_BEATS)
-BAND_RANGE_DB = 15.0      # a band is "on" within this of its own loud level
-BAND_FLOOR_DB = 45.0      # ... and within this of the track's loudest band
-VOLUME_STEP_DB = 3.0      # one volume level
+LEVEL_STEP_DB = 3.0       # one level; 7 = the band's own loud level in the track
+SILENT_DB = -60.0         # a band this far below full scale shows nothing
 
 
 def tags(data):
@@ -99,10 +98,10 @@ def decode(path):
 
 
 def analyse(pcm, grid):
-    """Band bits and volume levels per 16th note."""
+    """Low-end and high-end levels (0..7) per 16th note."""
     ms = [b[0] for b in grid]
     ms.append(ms[-1] + (ms[-1] - ms[-2] if len(ms) > 1 else 500))
-    bands, rms = [], []
+    bands = []
     for i in range(len(grid)):
         for s in range(STEPS):
             t0 = ms[i] + (ms[i + 1] - ms[i]) * s / STEPS
@@ -110,34 +109,26 @@ def analyse(pcm, grid):
             seg = pcm[int(t0 * RATE / 1000):int(t1 * RATE / 1000)]
             if len(seg) < 64:
                 bands.append([-120.0] * BANDS)
-                rms.append(-120.0)
                 continue
-            spec = np.abs(np.fft.rfft(seg * np.hanning(len(seg)))) ** 2
+            win = np.hanning(len(seg))
+            spec = np.abs(np.fft.rfft(seg * win)) ** 2 / (win ** 2).sum() / len(seg) * 2
             freqs = np.fft.rfftfreq(len(seg), 1 / RATE)
-            row = []
-            for b in range(BANDS):
-                sel = (freqs >= EDGES[b]) & (freqs < EDGES[b + 1])
-                row.append(10 * np.log10(spec[sel].sum() + 1e-12))
-            bands.append(row)
-            rms.append(20 * np.log10(np.sqrt(np.mean(seg.astype(np.float64) ** 2)) + 1e-9))
+            bands.append([10 * np.log10(spec[(freqs >= EDGES[b]) & (freqs < EDGES[b + 1])].sum() + 1e-12)
+                          for b in range(BANDS)])
     bands = np.array(bands)
-    rms = np.array(rms)
-    loud = np.percentile(bands, 95, axis=0)            # each band's own loud level
-    floor = loud.max() - BAND_FLOOR_DB
-    on = (bands >= loud - BAND_RANGE_DB) & (bands >= floor)
-    bits = (on * (1 << np.arange(BANDS))).sum(axis=1).astype(np.uint8)
-    top = np.percentile(rms, 98)
-    vol = np.clip(np.round((rms - (top - 7 * VOLUME_STEP_DB)) / VOLUME_STEP_DB), 0, 7)
-    vol[(rms > top - 8 * VOLUME_STEP_DB) & (vol == 0)] = 1
-    vol[rms < -60] = 0
-    return bits, vol.astype(np.uint8)
+    top = np.percentile(bands, 98, axis=0)              # each band's own loud level
+    lvl = np.clip(np.round((bands - (top - 7 * LEVEL_STEP_DB)) / LEVEL_STEP_DB), 0, 7)
+    lvl[(bands > top - 8 * LEVEL_STEP_DB) & (lvl == 0)] = 1
+    lvl[bands < SILENT_DB] = 0
+    lvl = lvl.astype(np.uint8)
+    return lvl[:, 0].copy(), lvl[:, 1].copy()
 
 
-def hbnd(grid, bits, vol):
+def hbnd(grid, low, high):
     n = len(grid)
     body = b''.join(struct.pack('>I', ms) for ms, _ in grid)
     body += bytes(min(max(b, 0), 255) for _, b in grid)
-    body += bits.tobytes() + vol.tobytes()
+    body += low.tobytes() + high.tobytes()
     body += b'\0' * (-len(body) % 4)
     head = struct.pack('>4sII4BII', TAG, 24, 24 + len(body), VERSION, STEPS, BANDS, 0, n, 0)
     return head + body
@@ -178,8 +169,8 @@ def main():
                                        'too long' if len(grid) > MAX_BEATS else 'audio file missing'))
                 skipped += 1
                 continue
-            bits, vol = analyse(decode(src), grid)
-            out = bytearray(base + hbnd(grid, bits, vol))
+            low, high = analyse(decode(src), grid)
+            out = bytearray(base + hbnd(grid, low, high))
             struct.pack_into('>I', out, 8, len(out))
             out = bytes(out)
             print('%s: %d beats, %d bytes' % (track, len(grid), len(out) - len(base)))
