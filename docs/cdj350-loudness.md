@@ -60,9 +60,43 @@ the stock page-2 indicator pattern, all zero) and the panel shows the rows.
 The live test records the panel frames and fails if a meter glyph appears
 under the graph.
 
-The emulator's VFD renderer had no glyphs for `=`, `#` and `|`; they were
-added as standard 5×7 shapes. They are plain ASCII, so the real panel font
-should have them, but that is unobserved on a real deck.
+The emulator draws the panel's 5x7 cells as the deck does (decoded from the
+indicator pages in the packer's order), so the page looks there as on the
+glass.
+
+## Frequency bands (HBND)
+
+`scripts/media/band_export.py <stick>` adds an `HBND` tag to every
+`ANLZ0000.DAT` on a rekordbox stick. It decodes the audio the `.DAT` names
+(PPTH) with ffmpeg and, for each 16th note of rekordbox's own beat grid
+(PQTZ), stores which of 7 bands carry content (20-60, 60-150, 150-400,
+400-1k, 1k-2.5k, 2.5k-6k, 6k-16k Hz; a band is on within 15 dB of its own
+95th percentile and 45 dB of the loudest band) and the volume, 0..7 in 3 dB
+steps below the track's 98th percentile. Layout, big-endian:
+
+| offset | field |
+| --- | --- |
+| 0 | `HBND`, header length 24, tag length |
+| 12 | version 1, 4 steps a beat, 7 bands, 0 |
+| 16 | beats n, 0 |
+| 24 | n × u32 beat start (ms), n × u8 beat in bar, 4n × u8 band bits (bit 0 lowest), 4n × u8 volume, padding to 4 |
+
+The tag goes last and the PMAI file length is updated; players skip tags they
+do not know. A new rekordbox export rewrites the `.DAT`s, so run it again
+after exporting; `--remove` takes the tags out.
+
+With an HBND, INFO page 2 shows it instead of the PWAV graph: one cell per
+beat (2 behind, the current beat, 10 ahead), dot columns 0..3 the beat's
+16th notes. The top row lights one dot per band, lowest at the bottom; the
+bottom row is the volume, 0..7 dots. The current 16th blinks, and column 4
+ticks at the top and foot on the last beat of a bar.
+
+The mod reads the tag when the grid opens the `.DAT` (about 13 bytes a beat,
+4.8 KB for 6 minutes at 128 BPM) into 64 KB at 0x0DF60000, in the reserved
+loader region past the payload. It walks the tags itself: the stock search
+(0x0C000F58) only finds the eight names in its table at 0x0C1397E4. The
+position comes from the play frame (1/75 s) against the beat starts, so a
+tempo change in the grid is followed.
 
 ## Tests
 
@@ -71,9 +105,12 @@ the ANLZ tag table and bar fill table the payload relies on, no FPU code,
 composition with every other CDJ-350 mod, and a live emulator run (needs
 `extract/teststick.img` or `extract/usbmedia3.img` with rekordbox analysis)
 that checks the page graph moves with the playhead and the UTILITY switches.
+`tests/test_band_export.py` builds a `.DAT` and a kick-and-hat track and
+checks the HBND layout, the band bits, re-runs and `--remove`.
+`tests/test_cdj350_display.py` checks the cell decoding and drawing.
 
-## Open before flashing a deck
+## Open
 
-- Real hardware: load time, no audio dropout from the extra 520-byte read.
-- Real panel font for `=` and `#`.
-- Whether the updater accepts an update of the same version (1.14).
+- Bands on a real deck: readability of the band dots from playing distance,
+  load time with the larger read on a big stick.
+- The band thresholds are first guesses, tuned on two demo tracks.
