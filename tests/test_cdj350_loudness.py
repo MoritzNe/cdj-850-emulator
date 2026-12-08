@@ -178,8 +178,8 @@ def test_live_page_graph_and_utility(tmp_path):
             proc.wait(timeout=10)
     rows = _text_rows(log_path)
     graphs = [(r1, r2) for r1, r2 in rows if set(r1 + r2) <= GRAPH and r2.strip()]
-    # the graph uses every cell: the first three (stock: browse cursor) too
-    assert any(r2[:3].strip() for _, r2 in graphs), graphs[-5:]
+    # the graph sits in the 13 columns the panel shows (text columns 2..14)
+    assert all(r2[:2] == "  " and r2[15] == " " for _, r2 in graphs), graphs[-5:]
     assert len({g for g in graphs}) >= 5, rows[-20:]          # the graph moves
     # no phase meter glyph in any panel frame (stock sends them from the
     # moment page 2 shows; the panel would draw them over the graph)
@@ -201,6 +201,12 @@ def test_live_page_graph_and_utility(tmp_path):
     under = frames_in(shown[0] + 500, shown[0] + 5000)           # the graph, before UTILITY
     new = {g for g in glyphs if any(g in f for f in under) and not any(g in f for f in before)}
     assert before and under and not new, sorted(g.hex() for g in new)
+    # the real panel draws 5x7 cells that MAIN renders from the rows, not the
+    # rows: the graph must be in the cells as bars (h pixel rows from the bottom)
+    bars = {((1 << (5 * h)) - 1).to_bytes(5, "little") for h in range(1, 8)}
+    seen_bars = {f[i:i + 5] for f in under if f and 0x11 <= f[0] <= 0x62
+                 for i in (1, 6, 11) if f[i:i + 5] in bars}
+    assert len(seen_bars) >= 3, sorted(b.hex() for b in seen_bars)
     seen = [r2.strip() for _, r2 in rows]
     for want in ("LOUD BAR   ON", "LOUD BAR  OFF", "LOUD PAGE  ON", "LOUD PAGE OFF"):
         assert want in seen, seen

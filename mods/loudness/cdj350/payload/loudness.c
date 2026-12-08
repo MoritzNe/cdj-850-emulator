@@ -8,10 +8,11 @@
  *      whole track: a segment is lit where its slice of the track is louder
  *      than the track's middle level, dark where it is quieter. The segment
  *      under the playhead blinks.
- *   C  INFO page 2 (stock: the phase meter, which MAIN sends no text for)
- *      shows both text rows as a 16-column, 9-level graph of the next few
- *      seconds: 3 columns behind the playhead, the playhead column (blinks)
- *      and 12 ahead, one rekordbox PWAV column each (1/400 of the track).
+ *   C  INFO page 2 (stock: the phase meter) shows both rows as a 13-column
+ *      bar graph of the next few seconds (14 pixel levels over the two rows
+ *      of 5x7 cells): 2 columns behind the playhead, the playhead column
+ *      (blinks) and 10 ahead, one rekordbox PWAV column each (1/400 of the
+ *      track).
  *
  * Data. MAIN 1.14 opens the loaded track's ANLZxxxx.DAT for the beat grid
  * (beat_grid_ctx 0x0C9B8F34: +4 track, +8 open file) with anlz_open
@@ -59,9 +60,17 @@ volatile u32 loudness_meter_skips;      /* evidence: stock meter passes skipped 
 #define LD_INFO_PAGE        C350_U8(0x0CD48BE2)        /* 0 artist, 1 album, 2 phase meter */
 
 #define LD_SEGS             30u
-#define LD_COLS             16u                        /* every cell of a row (NO DISC is centred on 16) */
-#define LD_COL0             0u                         /* first wire byte: stock keeps 0..2 for the browse cursor */
-#define LD_BEHIND           3u                         /* page C columns before the playhead */
+#define LD_COLS             13u                        /* cells of a row on the glass */
+#define LD_COL0             2u                         /* text column of cell 0 (stock renders columns 2..14) */
+#define LD_BEHIND           2u                         /* page C columns before the playhead */
+/* The real panel shows no text: MAIN renders text columns 2..14 of both rows
+ * into 5x7 bitmaps (loop 0x0C068B82, font 0x0C13EB3A), one 6-byte cell per
+ * character, row 1 at 0x0C9B89F4 and row 2 at 0x0C9B8A48, and only when
+ * stock redraws the rows (page change, BPM, pitch). The packer 0x0C069058
+ * sends the cells. Bit (6 - r) * 5 + c of a cell's first 5 bytes (little
+ * endian) is pixel row r (0 top), column c. Cell 0 holds the page icon. */
+#define LD_CELLS_ROW1       ((volatile u8 *)0x0C9B89F4)
+#define LD_CELLS_ROW2       ((volatile u8 *)0x0C9B8A48)
 
 /* ---- settings ---- */
 /* Settings record +0x17 bit 0x02 was DRIFT FIX of builds before block loops,
@@ -240,25 +249,50 @@ static void ld_draw_bar(void)
  * drawn over two rows from " _-=#". */
 static const char ld_steps[5] = { ' ', '_', '-', '=', '#' };
 
+/* One cell: h of its 7 pixel rows lit from the bottom (0..7), full width. */
+static void ld_cell(volatile u8 *cell, u32 h)
+{
+    u32 lo = h >= 7u ? 0xFFFFFFFFu : h ? (1u << (5u * h)) - 1u : 0u;
+
+    cell[0] = (u8)lo;
+    cell[1] = (u8)(lo >> 8);
+    cell[2] = (u8)(lo >> 16);
+    cell[3] = (u8)(lo >> 24);
+    cell[4] = (u8)(h >= 7u ? 0x07u : 0u);
+    cell[5] = 0;
+}
+
+/* The page: one column per cell, 2 behind the playhead, the playhead (blinks)
+ * and 10 ahead, one PWAV column each. On the glass a bar of 0..14 pixel rows
+ * over both rows of cells (what the panel shows); in the text rows the same
+ * graph from " _-=#" (what the emulator shows). */
 static void ld_draw_page(void)
 {
     volatile u8 *row1 = LD_TEXT_SLOT, *row2 = LD_TEXT_SLOT + 16;
-    u32 at = ld_position(400u), k, col, lvl;
+    u32 at = ld_position(400u), k, col, lvl, bars;
     u8 top, bottom;
 
     for (k = 0; k < LD_COLS; k++) {
         col = at + k;
         if (col < LD_BEHIND || col - LD_BEHIND >= 400u) {
-            top = bottom = ' ';
+            lvl = 0;
+            bars = 0;
         } else {
-            lvl = ((ld_pwav[col - LD_BEHIND] & 0x1Fu) * 8u + ld_wav_max / 2u) / ld_wav_max;
-            bottom = (u8)(lvl >= 4u ? '#' : ld_steps[lvl]);
-            top = (u8)(lvl <= 4u ? ' ' : ld_steps[lvl - 4u]);
+            u32 h = ld_pwav[col - LD_BEHIND] & 0x1Fu;
+
+            lvl = (h * 8u + ld_wav_max / 2u) / ld_wav_max;
+            bars = (h * 14u + ld_wav_max / 2u) / ld_wav_max;
+            if (h && !bars)
+                bars = 1;
         }
         if (k == LD_BEHIND && ld_blink_off())
-            top = bottom = ' ';
+            lvl = bars = 0;
+        bottom = (u8)(lvl >= 4u ? '#' : ld_steps[lvl]);
+        top = (u8)(lvl <= 4u ? ' ' : ld_steps[lvl - 4u]);
         row1[LD_COL0 + k] = top;
         row2[LD_COL0 + k] = bottom;
+        ld_cell(LD_CELLS_ROW1 + 6u * k, bars > 7u ? bars - 7u : 0u);
+        ld_cell(LD_CELLS_ROW2 + 6u * k, bars > 7u ? 7u : bars);
     }
     loudness_page_draws++;
 }

@@ -12,11 +12,11 @@ is lit where its slice is louder than the track's middle level and dark where
 it is quieter, so breakdowns show as gaps. The segment under the playhead
 blinks. The time digits still show the position.
 
-**C: INFO page 2 as a look-ahead graph (detail).** Both text rows form a
-16-column graph with 9 levels, across every cell of both rows (`_ - = #` in each row, stacked): 3 columns
-behind the playhead, the playhead column (blinks) and 12 ahead. One column is
-one rekordbox PWAV column, 1/400 of the track. This page replaces the stock
-beat display (phase meter) while the mod's page is switched on.
+**C: INFO page 2 as a look-ahead graph (detail).** Both rows of the dot
+matrix form one 13-column bar graph, 14 pixel rows high: 2 columns behind the
+playhead, the playhead column (blinks) and 10 ahead. One column is one
+rekordbox PWAV column, 1/400 of the track. This page replaces the stock beat
+display (phase meter) while the mod's page is switched on.
 
 **UTILITY:** `LOUD BAR ON/OFF` and `LOUD PAGE ON/OFF` switch B and C
 separately.
@@ -37,7 +37,18 @@ Both pool words are in the boot-critical closure, so they are listed in
 `GATED_BOOT_POOLS` in `mods/players/cdj350.py`. The level threshold for B is
 the median of the track's PWAV heights. Integer-only code, no FPU.
 
-**The stock beat display is not text.** On page 2 MAIN leaves the two text
+**The real panel draws no text.** MAIN renders text columns 2..14 of both
+rows into 5x7 bitmap cells itself (loop 0x0C068B82, font 0x0C13EB3A; row 1
+cells at 0x0C9B89F4, row 2 at 0x0C9B8A48, 6 bytes each, bit (6-r)*5+c of the
+first 5 bytes little endian is pixel row r, column c; cell 0 holds the page
+icon), only when stock redraws the rows, and the packer sends the cells. The
+second flashed build wrote the graph only into the text rows: the emulator,
+which draws the rows, showed it; the deck kept the last stock render (title,
+blank). `ld_draw_page` now writes the bars into the cells every pass, right
+before the packer, and keeps the text rows for the emulator. The live test
+decodes the captured panel frames and requires bar cells under the graph.
+
+**The stock beat display is not text either.** On page 2 MAIN leaves the two text
 rows as they were (the title) and sets the meter flag 0x0C9B8ABF; the writer
 0x0C0675CC then puts glyphs from the table at 0x0C140368 into the spare bytes
 of the other panel pages, and the panel draws them over the rows. The first
